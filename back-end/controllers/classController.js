@@ -7,6 +7,7 @@ const dayjs = require("dayjs");
 const ClassCatalog = require("../models/classCatalog");
 const multer = require("multer");
 const LineNotificationOutbox = require("../models/lineNotificationOutbox");
+const { parseClassTimeRange, respondInvalidTimeRange } = require("../utils/classTimeRange");
 const dotenv = require("dotenv");
 dotenv.config(); // Load environment variables
 
@@ -33,6 +34,9 @@ exports.createClass = async (req, res) => {
       return res.status(400).json({ message: "Invalid allowed_gender" });
     }
 
+    const range = parseClassTimeRange(start_time, end_time);
+    if (range.error) return respondInvalidTimeRange(res, range);
+
     const course = await Course.findOne({ course_name: title });
 
     if (!course) {
@@ -47,8 +51,8 @@ exports.createClass = async (req, res) => {
       room_number,
       passcode,
       zoom_link,
-      start_time,
-      end_time,
+      start_time: range.start_time,
+      end_time: range.end_time,
       color,
       allowed_gender,
       difficulty, // Make sure your Class model has this field
@@ -120,6 +124,12 @@ exports.updateClass = async (req, res) => {
     if (!existingClass) {
       return res.status(404).json({ message: "Class not found" });
     }
+
+    const range = parseClassTimeRange(
+      req.body.start_time ?? existingClass.start_time,
+      req.body.end_time ?? existingClass.end_time
+    );
+    if (range.error) return respondInvalidTimeRange(res, range);
 
     const nextAllowedGender =
       req.body.allowed_gender || existingClass.allowed_gender || "all";
@@ -213,7 +223,13 @@ exports.duplicateClass = async (req, res) => {
       return res.status(404).json({ message: "Class not found" });
     }
 
-    // Create a new class object with the data from the original
+    const week = 7 * 24 * 60 * 60 * 1000;
+    const range = parseClassTimeRange(
+      req.body.start_time || new Date(originalClass.start_time.getTime() + week),
+      req.body.end_time || new Date(originalClass.end_time.getTime() + week)
+    );
+    if (range.error) return respondInvalidTimeRange(res, range);
+
     const duplicatedClass = new Class({
       title: originalClass.title,
       instructor: originalClass.instructor,
@@ -222,17 +238,8 @@ exports.duplicateClass = async (req, res) => {
       passcode: originalClass.passcode,
       zoom_link: originalClass.zoom_link,
 
-      // Adjust times as needed (default: same times, one week later)
-      start_time:
-        req.body.start_time ||
-        new Date(
-          new Date(originalClass.start_time).getTime() + 7 * 24 * 60 * 60 * 1000
-        ),
-      end_time:
-        req.body.end_time ||
-        new Date(
-          new Date(originalClass.end_time).getTime() + 7 * 24 * 60 * 60 * 1000
-        ),
+      start_time: range.start_time,
+      end_time: range.end_time,
 
       difficulty: originalClass.difficulty,
       color: originalClass.color,
