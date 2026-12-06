@@ -19,7 +19,7 @@ import {
 } from "antd";
 import { SearchOutlined, DownloadOutlined, CalendarOutlined } from "@ant-design/icons";
 import { Calendar, momentLocalizer } from "react-big-calendar";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import moment from "moment";
 import "react-big-calendar/lib/css/react-big-calendar.css";
 import withDragAndDrop from "react-big-calendar/lib/addons/dragAndDrop";
@@ -56,6 +56,20 @@ const Schedule = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [currentEvent, setCurrentEvent] = useState(null);
   const [form] = Form.useForm();
+  const lastStartTime = useRef(null);
+
+  // Moving the start keeps the class length, so a new date never leaves the end on the old day.
+  const handleFormValuesChange = (changed, all) => {
+    if (!("start_time" in changed)) return;
+    const previousStart = lastStartTime.current;
+    lastStartTime.current = changed.start_time;
+    if (!previousStart || !changed.start_time || !all.end_time) return;
+    const duration = dayjs(all.end_time).diff(dayjs(previousStart), "minute");
+    if (duration <= 0) return;
+    form.setFieldsValue({
+      end_time: dayjs(changed.start_time).add(duration, "minute").format("YYYY-MM-DDTHH:mm"),
+    });
+  };
   const [isDuplicating, setIsDuplicating] = useState(false);
   const [reservations, setReservations] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -250,6 +264,7 @@ const Schedule = () => {
         end_time: end ? dayjs(end).format("YYYY-MM-DDTHH:mm") : null,
       });
     }
+    lastStartTime.current = form.getFieldValue("start_time");
     setIsModalOpen(true);
     setIsDuplicating(false);
     setDuplicateDates([]); // รีเซ็ตวันที่ที่เลือกเมื่อเปิด Modal ใหม่
@@ -1215,7 +1230,7 @@ const Schedule = () => {
             </div>
           </div>
         ) : (
-          <Form form={form} layout="vertical">
+          <Form form={form} layout="vertical" onValuesChange={handleFormValuesChange}>
             {/* ส่วนเลือกประเภทอาจารย์ */}
             <Form.Item
               label="ประเภทครูผู้สอน"
@@ -1337,7 +1352,19 @@ const Schedule = () => {
             <Form.Item
               label="เวลาสิ้นสุด"
               name="end_time"
-              rules={[{ required: true }]}
+              dependencies={["start_time"]}
+              rules={[
+                { required: true },
+                ({ getFieldValue }) => ({
+                  validator(_, value) {
+                    const start = getFieldValue("start_time");
+                    if (!value || !start || dayjs(value).isAfter(dayjs(start))) {
+                      return Promise.resolve();
+                    }
+                    return Promise.reject(new Error("เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่ม"));
+                  },
+                }),
+              ]}
             >
               <Input type="datetime-local" />
             </Form.Item>
